@@ -8,50 +8,32 @@ import {
   LogicChain,
   nextUid,
 } from './types';
+import {
+  getActionOptions,
+  getConditionOptions,
+  getEventOptions,
+} from './logicRegistry';
 
-export const EVENT_OPTIONS: Array<{ code: EventId; label: string }> = [
-  { code: 'on_touch', label: 'Когда коснулся' },
-  { code: 'on_jump', label: 'Когда прыгнул' },
-  { code: 'on_attack', label: 'Когда атаковал' },
-  { code: 'on_timer', label: 'Каждые 2 секунды' },
-  { code: 'on_start', label: 'При старте игры' },
-];
-
-export const CONDITION_OPTIONS: Array<{ code: ConditionId; label: string }> = [
-  { code: 'always', label: 'Всегда' },
-  { code: 'has_key', label: 'Если есть ключ' },
-  { code: 'stars_3', label: 'Если собрано 3 звезды' },
-  { code: 'near_enemy', label: 'Если рядом враг' },
-];
-
-export const ACTION_OPTIONS: Array<{ code: ActionId; label: string }> = [
-  { code: 'add_score', label: 'Дать +10 очков' },
-  { code: 'collect_star', label: 'Собрать звезду' },
-  { code: 'collect_key', label: 'Взять ключ' },
-  { code: 'play_sound', label: 'Проиграть звук' },
-  { code: 'destroy_self', label: 'Исчезнуть' },
-  { code: 'bounce_high', label: 'Подбросить вверх' },
-  { code: 'teleport', label: 'Телепортировать' },
-  { code: 'open_door', label: 'Открыть дверь' },
-  { code: 'hurt_player', label: 'Отнять 1 сердце' },
-  { code: 'spawn_coin', label: 'Создать монетку' },
-  { code: 'laser_slash', label: 'Удар мечом' },
-  { code: 'win_level', label: 'Победа в уровне!' },
-];
+export const EVENT_OPTIONS = getEventOptions() as Array<{ code: EventId; label: string }>;
+export const CONDITION_OPTIONS = getConditionOptions() as Array<{ code: ConditionId; label: string }>;
+export const ACTION_OPTIONS = getActionOptions() as Array<{ code: ActionId; label: string }>;
 
 export function makeLogicChain(
   event: EventId,
   condition: ConditionId,
   actions: ActionId[]
 ): LogicChain {
-  const ev = EVENT_OPTIONS.find((e) => e.code === event) ?? EVENT_OPTIONS[0];
-  const cd = CONDITION_OPTIONS.find((c) => c.code === condition) ?? CONDITION_OPTIONS[0];
+  const events = getEventOptions();
+  const conditions = getConditionOptions();
+  const actionList = getActionOptions();
+  const ev = events.find((e) => e.code === event) ?? events[0];
+  const cd = conditions.find((c) => c.code === condition) ?? conditions[0];
   return {
     uid: nextUid('lc'),
     event: { uid: nextUid('ev'), kind: 'event', code: ev.code, label: ev.label },
     condition: { uid: nextUid('cd'), kind: 'condition', code: cd.code, label: cd.label },
     actions: actions.map((a) => {
-      const found = ACTION_OPTIONS.find((opt) => opt.code === a) ?? ACTION_OPTIONS[0];
+      const found = actionList.find((opt) => opt.code === a) ?? actionList[0];
       return { uid: nextUid('ac'), kind: 'action', code: found.code, label: found.label };
     }),
   };
@@ -70,6 +52,11 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Доступен сразу',
     placeableOnGrid: true,
     defaultProps: { isHero: true, speed: 240, jumpForce: 510, hp: 3 },
+    components: [
+      { type: 'movement', speed: 240 },
+      { type: 'jump', force: 510 },
+      { type: 'health', maxHp: 3 },
+    ],
     defaultChildrenIds: ['part.body_cat', 'func.jump', 'func.health'],
   },
   {
@@ -83,6 +70,12 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Доступен сразу',
     placeableOnGrid: true,
     defaultProps: { isHero: true, speed: 215, jumpForce: 490, hp: 4, hasLaserSword: true },
+    components: [
+      { type: 'movement', speed: 215 },
+      { type: 'jump', force: 490 },
+      { type: 'health', maxHp: 4 },
+      { type: 'weapon', range: 36 },
+    ],
     defaultChildrenIds: ['part.body_knight', 'obj.sword', 'func.health', 'func.jump', 'func.attack'],
   },
   {
@@ -96,6 +89,11 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Доступен сразу',
     placeableOnGrid: true,
     defaultProps: { isHero: true, speed: 265, jumpForce: 500, hp: 3 },
+    components: [
+      { type: 'movement', speed: 265 },
+      { type: 'jump', force: 500 },
+      { type: 'health', maxHp: 3 },
+    ],
     defaultChildrenIds: ['part.body_robot', 'func.jump', 'func.health'],
   },
   {
@@ -109,6 +107,11 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Пройди любую игру 1 раз',
     placeableOnGrid: true,
     defaultProps: { isHero: true, speed: 250, jumpForce: 460, hp: 3, hasJetpack: true, gravity: 0.45 },
+    components: [
+      { type: 'movement', speed: 250 },
+      { type: 'jetpack', thrust: 1750 },
+      { type: 'health', maxHp: 3 },
+    ],
     defaultChildrenIds: ['part.body_rocket', 'func.jetpack', 'func.health'],
   },
   {
@@ -225,6 +228,7 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Поставь 3 звезды и коснись финиша в любой игре',
     placeableOnGrid: true,
     defaultProps: { bouncePower: 760 },
+    components: [{ type: 'bounce', power: 760 }],
     defaultLogic: [
       { event: 'on_touch', condition: 'always', actions: ['bounce_high', 'play_sound'] },
     ],
@@ -255,6 +259,7 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Доступен сразу',
     placeableOnGrid: true,
     defaultProps: { isSolid: true, doorMode: 'key' },
+    components: [{ type: 'door_lock', mode: 'key' }],
     defaultChildrenIds: ['func.door_behavior'],
     defaultLogic: [
       { event: 'on_touch', condition: 'has_key', actions: ['open_door', 'play_sound'] },
@@ -316,6 +321,7 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Доступен сразу',
     placeableOnGrid: false,
     defaultProps: { hasLaserSword: true },
+    components: [{ type: 'weapon', range: 36 }],
   },
   {
     id: 'obj.laser_sword',
@@ -328,6 +334,7 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Сыграй или разбери игру «Космический рыцарь»',
     placeableOnGrid: false,
     defaultProps: { hasLaserSword: true, trailColor: '#06B6D4' },
+    components: [{ type: 'weapon', range: 42, trailColor: '#06B6D4' }],
   },
 
   // === СЦЕНЫ ===
@@ -440,6 +447,7 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Доступен сразу',
     placeableOnGrid: false,
     defaultProps: { jumpForce: 510 },
+    components: [{ type: 'jump', force: 510 }],
   },
   {
     id: 'func.double_jump',
@@ -452,6 +460,7 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Собери 5 монеток или звёзд в одном уровне',
     placeableOnGrid: false,
     defaultProps: { hasDoubleJump: true },
+    components: [{ type: 'jump', extraAirJumps: 1 }],
   },
   {
     id: 'func.jetpack',
@@ -464,6 +473,7 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Изучи кубик «Космический рыцарь» или пройди 2 игры',
     placeableOnGrid: false,
     defaultProps: { hasJetpack: true },
+    components: [{ type: 'jetpack', thrust: 1750 }],
   },
   {
     id: 'func.magnet',
@@ -476,6 +486,7 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Сохрани свою первую игру в Витрину',
     placeableOnGrid: false,
     defaultProps: { hasMagnet: true },
+    components: [{ type: 'magnet', radius: 160 }],
   },
   {
     id: 'func.speed_boost',
@@ -488,6 +499,7 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Используй Пружину или Портал в своём уровне',
     placeableOnGrid: false,
     defaultProps: { speed: 340, trailColor: '#F59E0B' },
+    components: [{ type: 'movement', speed: 340, trailColor: '#F59E0B' }],
   },
   {
     id: 'func.health',
@@ -500,6 +512,7 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Доступен сразу',
     placeableOnGrid: false,
     defaultProps: { hp: 3 },
+    components: [{ type: 'health', maxHp: 3 }],
   },
   {
     id: 'func.attack',
@@ -512,6 +525,7 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Доступен сразу',
     placeableOnGrid: false,
     defaultProps: { hasLaserSword: true },
+    components: [{ type: 'weapon', range: 36 }],
     defaultChildrenIds: ['sub.find_target', 'sub.check_dist', 'sub.deal_dmg'],
   },
   {
@@ -573,6 +587,7 @@ export const CUBE_CATALOG: CubeTemplate[] = [
     unlockHint: 'Доступен сразу',
     placeableOnGrid: false,
     defaultProps: { doorMode: 'key' },
+    components: [{ type: 'door_lock', mode: 'key' }],
   },
 
   // === МЕХАНИКИ (ГОТОВЫЕ СИСТЕМЫ) ===
@@ -648,11 +663,14 @@ export function instantiateCube(
   return {
     uid: nextUid('cube'),
     templateId: tpl.id,
-    name: tpl.name,
+    name: overrides.name ?? tpl.name,
     role: tpl.role,
-    visual: tpl.visual,
-    description: tpl.shortDesc,
+    visual: overrides.visual ?? tpl.visual,
+    description: overrides.description ?? tpl.shortDesc,
     props: { ...tpl.defaultProps, ...(overrides.props ?? {}) },
+    components:
+      overrides.components ??
+      (tpl.components ? tpl.components.map((comp) => ({ ...comp })) : undefined),
     children: overrides.children ?? children,
     logicChains: overrides.logicChains ?? logicChains,
     gridX: overrides.gridX,

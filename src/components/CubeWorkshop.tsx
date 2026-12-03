@@ -29,6 +29,11 @@ import { CUBE_CATALOG, instantiateCube } from '../engine/catalog';
 import { CubeVisualIcon } from './CubeVisualIcon';
 import { GameRuntimeCanvas, GameplayMilestone } from '../engine/GameRuntimeCanvas';
 import { NestedCubeInspector } from './NestedCubeInspector';
+import {
+  ValidationIssue,
+  ValidationSeverity,
+  validateGame,
+} from '../engine/validation';
 import { sound } from '../engine/sound';
 
 interface CubeWorkshopProps {
@@ -44,17 +49,23 @@ interface CubeWorkshopProps {
 
 type EditorTool = 'place' | 'erase' | 'inspect';
 
-interface ValidationIssue {
-  id: string;
-  levelIndex: number;
-  levelName: string;
-  title: string;
-  hint: string;
-  fixRole?: CubeRole;
-  fixTemplateId?: string;
-  fixButtonLabel?: string;
-  canAutoPlace?: boolean;
-}
+const SEVERITY_LABEL: Record<ValidationSeverity, { label: string; textClass: string; boxClass: string }> = {
+  error: {
+    label: 'Ошибка · нужно исправить',
+    textClass: 'text-rose-700',
+    boxClass: 'border-rose-200 bg-rose-50/60',
+  },
+  warning: {
+    label: 'Предупреждение',
+    textClass: 'text-amber-800',
+    boxClass: 'border-amber-200 bg-amber-50/60',
+  },
+  hint: {
+    label: 'Подсказка',
+    textClass: 'text-sky-700',
+    boxClass: 'border-sky-200 bg-sky-50/60',
+  },
+};
 
 const GRID_COLS = 20;
 const GRID_ROWS = 12;
@@ -82,8 +93,9 @@ export const CubeWorkshop: React.FC<CubeWorkshopProps> = ({
   const [undoStack, setUndoStack] = useState<CubeInstance[]>([]);
   const strokeSavedRef = useRef(false);
 
-  // Pre-save validation modal state
+  // Pre-play / Pre-save validation modal state
   const [validationIssues, setValidationIssues] = useState<ValidationIssue[] | null>(null);
+  const [validationIntent, setValidationIntent] = useState<'play' | 'save' | null>(null);
 
   // Reset local editor state when a brand-new game session opens
   useEffect(() => {
@@ -91,6 +103,7 @@ export const CubeWorkshop: React.FC<CubeWorkshopProps> = ({
     setActiveLevelIndex(0);
     setInspectedUid(activeGame.rootCube.uid);
     setValidationIssues(null);
+    setValidationIntent(null);
   }, [sessionKey]);
 
   const rootCube = activeGame.rootCube;
@@ -382,124 +395,26 @@ export const CubeWorkshop: React.FC<CubeWorkshopProps> = ({
     setInspectedUid(hero.uid);
   };
 
-  // Pre-save Validation (Hero + Win Condition + Door/Key/Stars/Portal Playability)
-  const validateGameBeforeSave = (): ValidationIssue[] => {
-    const issues: ValidationIssue[] = [];
-    const checkScenes = scenes.length > 0 ? scenes : [sceneCube];
-
-    checkScenes.forEach((sc, idx) => {
-      const levelLabel = `Уровень ${idx + 1}`;
-      const items = sc.children.filter(
-        (c) => typeof c.gridX === 'number' && typeof c.gridY === 'number'
-      );
-
-      // 1. Check Hero
-      const hasHero = items.some((c) => c.props.isHero || (c.role === 'character' && !c.props.isEnemy));
-      if (!hasHero) {
-        issues.push({
-          id: `no-hero-${idx}`,
-          levelIndex: idx,
-          levelName: levelLabel,
-          title: `На «${levelLabel}» не выбран главный персонаж`,
-          hint: 'Без героя игрок не сможет двигаться! Найти персонажей (Котёнок, Рыцарь, Робот) можно слева во вкладке «Герои».',
-          fixRole: 'character',
-          fixTemplateId: 'char.cat',
-          fixButtonLabel: 'Выбрать Котёнка в палитре',
-          canAutoPlace: true,
-        });
-      }
-
-      // 2. Check Win Condition (Finish flag or win_level logic chain)
-      const hasWinCondition = items.some(
-        (c) =>
-          c.templateId === 'obj.finish' ||
-          c.logicChains.some((lc) => lc.actions.some((a) => a.code === 'win_level'))
-      );
-      if (!hasWinCondition) {
-        issues.push({
-          id: `no-win-${idx}`,
-          levelIndex: idx,
-          levelName: levelLabel,
-          title: `На «${levelLabel}» нет условия победы`,
-          hint: 'Уровень невозможно пройти до конца! Поставь кубик «Финиш» (находится во вкладке «Объекты») или добавь действие «Победа в уровне» в магнитные грани любого объекта.',
-          fixRole: 'object',
-          fixTemplateId: 'obj.finish',
-          fixButtonLabel: 'Выбрать «Финиш» в палитре',
-          canAutoPlace: true,
-        });
-      }
-
-      // 3. Check Locked Door vs Key / Stars
-      const doors = items.filter((c) => c.templateId === 'obj.door');
-      const needsKeyDoor = doors.some((d) => {
-        const rule = d.children.find((ch) => ch.templateId === 'func.door_behavior');
-        const modeVal = rule?.props.doorMode ?? d.props.doorMode ?? 'key';
-        return modeVal === 'key';
-      });
-      const hasKey = items.some(
-        (c) =>
-          c.templateId === 'obj.key' ||
-          c.logicChains.some((lc) => lc.actions.some((a) => a.code === 'collect_key'))
-      );
-      if (needsKeyDoor && !hasKey) {
-        issues.push({
-          id: `door-no-key-${idx}`,
-          levelIndex: idx,
-          levelName: levelLabel,
-          title: `На «${levelLabel}» стоит Дверь, но нет Золотого ключа`,
-          hint: 'Дверь настроена на открытие ключом. Возьми «Золотой ключ» во вкладке «Объекты» или открой Дверь изнутри и переключи её на открытие при касании.',
-          fixRole: 'object',
-          fixTemplateId: 'obj.key',
-          fixButtonLabel: 'Выбрать «Золотой ключ»',
-          canAutoPlace: true,
-        });
-      }
-
-      const needsStarsDoor = doors.some((d) => {
-        const rule = d.children.find((ch) => ch.templateId === 'func.door_behavior');
-        const modeVal = rule?.props.doorMode ?? d.props.doorMode;
-        return modeVal === 'stars';
-      });
-      const starCount = items.filter((c) => c.templateId === 'obj.star').length;
-      if (needsStarsDoor && starCount < 3) {
-        issues.push({
-          id: `door-no-stars-${idx}`,
-          levelIndex: idx,
-          levelName: levelLabel,
-          title: `На «${levelLabel}» Дверь требует 3 звезды (сейчас ${starCount})`,
-          hint: 'Поставь на уровень ещё звёздочек из вкладки «Объекты», чтобы дверь смогла открыться.',
-          fixRole: 'object',
-          fixTemplateId: 'obj.star',
-          fixButtonLabel: 'Выбрать «Звезда» в палитре',
-          canAutoPlace: false,
-        });
-      }
-
-      // 4. Check Single Portal without pair
-      const portalCount = items.filter((c) => c.templateId === 'obj.portal').length;
-      if (portalCount === 1) {
-        issues.push({
-          id: `single-portal-${idx}`,
-          levelIndex: idx,
-          levelName: levelLabel,
-          title: `На «${levelLabel}» только 1 Портал`,
-          hint: 'Чтобы телепорт работал, на поле должно быть хотя бы 2 Портала! Добавь второй из вкладки «Объекты».',
-          fixRole: 'object',
-          fixTemplateId: 'obj.portal',
-          fixButtonLabel: 'Выбрать «Портал» в палитре',
-          canAutoPlace: false,
-        });
-      }
-    });
-
-    return issues;
+  const handlePlayClick = () => {
+    const report = validateGame(rootCube);
+    const blockingOrWarn = [...report.errors, ...report.warnings];
+    if (blockingOrWarn.length > 0) {
+      sound.playHurt();
+      setValidationIssues(blockingOrWarn);
+      setValidationIntent('play');
+      return;
+    }
+    sound.playSnap();
+    setMode('play');
   };
 
   const handleSaveClick = () => {
-    const issues = validateGameBeforeSave();
-    if (issues.length > 0) {
+    const report = validateGame(rootCube);
+    const significant = [...report.errors, ...report.warnings];
+    if (significant.length > 0) {
       sound.playHurt();
-      setValidationIssues(issues);
+      setValidationIssues(report.issues);
+      setValidationIntent('save');
       return;
     }
     sound.playWin();
@@ -516,6 +431,7 @@ export const CubeWorkshop: React.FC<CubeWorkshopProps> = ({
       setTool('place');
     }
     setValidationIssues(null);
+    setValidationIntent(null);
   };
 
   const handleAutoPlaceFix = (issue: ValidationIssue) => {
@@ -634,10 +550,7 @@ export const CubeWorkshop: React.FC<CubeWorkshopProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => {
-                sound.playSnap();
-                setMode('play');
-              }}
+              onClick={handlePlayClick}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                 mode === 'play'
                   ? 'bg-emerald-600 text-white shadow-sm'
@@ -980,89 +893,132 @@ export const CubeWorkshop: React.FC<CubeWorkshopProps> = ({
         </aside>
       </div>
 
-      {/* Pre-Save Playability & Hero Validation Modal */}
-      {validationIssues && validationIssues.length > 0 && (
-        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-6 shadow-2xl flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
-                  <AlertTriangle className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-bold text-slate-900">Проверь игру перед сохранением</h3>
-                  <p className="text-xs text-slate-500">
-                    Мы нашли {validationIssues.length} {validationIssues.length === 1 ? 'момент' : 'момента'}, из-за которых игру может быть нельзя пройти
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setValidationIssues(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
-                aria-label="Закрыть проверку"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-3">
-              {validationIssues.map((issue) => (
-                <div
-                  key={issue.id}
-                  className="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 flex flex-col gap-2.5"
-                >
+      {/* Pre-Play / Pre-Save Integrity Validation Modal */}
+      {validationIssues && validationIssues.length > 0 && (() => {
+        const hasBlockingError = validationIssues.some((i) => i.severity === 'error');
+        const isPlayCheck = validationIntent === 'play';
+        return (
+          <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-6 shadow-2xl flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                      hasBlockingError
+                        ? 'bg-rose-100 text-rose-700'
+                        : 'bg-amber-100 text-amber-700'
+                    }`}
+                  >
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
                   <div>
-                    <div className="text-sm font-bold text-slate-900">{issue.title}</div>
-                    <p className="text-xs text-slate-700 mt-1 leading-relaxed">{issue.hint}</p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {issue.fixButtonLabel && (
-                      <button
-                        type="button"
-                        onClick={() => handleFixFocusPalette(issue)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
-                      >
-                        {issue.fixButtonLabel}
-                      </button>
-                    )}
-                    {issue.canAutoPlace && issue.fixTemplateId && (
-                      <button
-                        type="button"
-                        onClick={() => handleAutoPlaceFix(issue)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
-                      >
-                        Поставить автоматически
-                      </button>
-                    )}
+                    <h3 className="text-lg font-bold text-slate-900">
+                      {isPlayCheck ? 'Проверь игру перед запуском' : 'Проверь игру перед сохранением'}
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      {hasBlockingError && isPlayCheck
+                        ? 'Без обязательных элементов игру пока нельзя запустить — исправь их в один клик.'
+                        : `Найдено замечаний: ${validationIssues.length}.`}
+                    </p>
                   </div>
                 </div>
-              ))}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setValidationIssues(null);
+                    setValidationIntent(null);
+                  }}
+                  className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+                  aria-label="Закрыть проверку"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setValidationIssues(null)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-semibold text-slate-800 hover:bg-slate-200 cursor-pointer"
-              >
-                Вернуться и исправить
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setValidationIssues(null);
-                  sound.playWin();
-                  onSaveToShowcase(activeGame);
-                }}
-                className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                Всё равно сохранить
-              </button>
+              <div className="flex flex-col gap-3">
+                {validationIssues.map((issue) => {
+                  const sev = SEVERITY_LABEL[issue.severity];
+                  return (
+                    <div
+                      key={issue.id}
+                      className={`rounded-xl border p-3.5 flex flex-col gap-2.5 ${sev.boxClass}`}
+                    >
+                      <div>
+                        <div className={`text-[11px] font-bold mb-0.5 ${sev.textClass}`}>
+                          {sev.label} · {issue.levelName}
+                        </div>
+                        <div className="text-sm font-bold text-slate-900">{issue.title}</div>
+                        <p className="text-xs text-slate-700 mt-1 leading-relaxed">{issue.hint}</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {issue.fixButtonLabel && (
+                          <button
+                            type="button"
+                            onClick={() => handleFixFocusPalette(issue)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                          >
+                            {issue.fixButtonLabel}
+                          </button>
+                        )}
+                        {issue.canAutoPlace && issue.fixTemplateId && (
+                          <button
+                            type="button"
+                            onClick={() => handleAutoPlaceFix(issue)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
+                          >
+                            Поставить автоматически
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setValidationIssues(null);
+                    setValidationIntent(null);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-slate-100 text-xs font-semibold text-slate-800 hover:bg-slate-200 cursor-pointer"
+                >
+                  Вернуться и исправить
+                </button>
+                {isPlayCheck && !hasBlockingError && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setValidationIssues(null);
+                      setValidationIntent(null);
+                      sound.playSnap();
+                      setMode('play');
+                    }}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                  >
+                    Всё равно играть
+                  </button>
+                )}
+                {!isPlayCheck && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setValidationIssues(null);
+                      setValidationIntent(null);
+                      sound.playWin();
+                      onSaveToShowcase(activeGame);
+                    }}
+                    className="px-4 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Всё равно сохранить
+                  </button>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

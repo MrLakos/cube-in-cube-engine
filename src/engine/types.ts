@@ -38,6 +38,18 @@ export type MechanicMode = 'platformer' | 'maze' | 'runner' | 'space';
 export type SkyTheme = 'meadow' | 'forest' | 'space' | 'dungeon';
 export type DoorMode = 'touch' | 'key' | 'stars';
 
+export type CubeComponent =
+  | { type: 'movement'; speed: number; trailColor?: string }
+  | { type: 'jump'; force?: number; extraAirJumps?: number }
+  | { type: 'jetpack'; thrust?: number }
+  | { type: 'weapon'; range?: number; trailColor?: string }
+  | { type: 'magnet'; radius?: number }
+  | { type: 'health'; maxHp: number }
+  | { type: 'patrol'; speed?: number; range?: number }
+  | { type: 'bounce'; power: number }
+  | { type: 'hazard'; damage?: number }
+  | { type: 'door_lock'; mode: DoorMode };
+
 export interface CubeProps {
   speed?: number;
   jumpForce?: number;
@@ -69,11 +81,18 @@ export interface CubeInstance {
   visual: string;
   description?: string;
   props: CubeProps;
+  components?: CubeComponent[];
   children: CubeInstance[];
   logicChains: LogicChain[];
   gridX?: number;
   gridY?: number;
 }
+
+/**
+ * CubeAssembly represents a composed CubeInstance tree (e.g. an equipped hero,
+ * a contraption, a level scene, or an entire playable game) reusable as a single cube.
+ */
+export type CubeAssembly = CubeInstance;
 
 export interface CubeTemplate {
   id: string;
@@ -86,6 +105,7 @@ export interface CubeTemplate {
   unlockHint: string;
   placeableOnGrid: boolean;
   defaultProps: CubeProps;
+  components?: CubeComponent[];
   defaultChildrenIds?: string[];
   defaultLogic?: Array<{
     event: EventId;
@@ -121,6 +141,7 @@ export function cloneCube(cube: CubeInstance, keepUids = false): CubeInstance {
     ...cube,
     uid: keepUids ? cube.uid : nextUid('cube'),
     props: { ...cube.props },
+    components: cube.components ? cube.components.map((comp) => ({ ...comp })) : undefined,
     children: cube.children.map((ch) => cloneCube(ch, keepUids)),
     logicChains: cube.logicChains.map((lc) => ({
       uid: keepUids ? lc.uid : nextUid('lc'),
@@ -189,16 +210,38 @@ export function countNestedCubes(cube: CubeInstance): number {
   return count;
 }
 
+export function collectTemplateIds(cube: CubeInstance, maxDepth = 16): Set<string> {
+  const ids = new Set<string>();
+  const walk = (node: CubeInstance, depth: number) => {
+    if (depth > maxDepth) return;
+    ids.add(node.templateId);
+    for (const ch of node.children) {
+      walk(ch, depth + 1);
+    }
+  };
+  walk(cube, 0);
+  return ids;
+}
+
 export function wouldCreateCycle(
   root: CubeInstance,
   parentUid: string,
-  candidateTemplateId: string
+  candidateTemplateId: string,
+  candidateSubtree?: CubeInstance
 ): boolean {
   const path = findCubePath(root, parentUid);
   if (!path) return false;
-  // Prevent inserting a cube whose templateId is already an ancestor container
-  // (e.g. putting a Scene inside itself, or Knight inside Knight)
-  return path.some((ancestor) => ancestor.templateId === candidateTemplateId);
+  const ancestorIds = new Set(path.map((ancestor) => ancestor.templateId));
+  if (ancestorIds.has(candidateTemplateId)) {
+    return true;
+  }
+  if (candidateSubtree) {
+    const descendantIds = collectTemplateIds(candidateSubtree);
+    for (const id of descendantIds) {
+      if (ancestorIds.has(id)) return true;
+    }
+  }
+  return false;
 }
 
 export const ROLE_META: Record<

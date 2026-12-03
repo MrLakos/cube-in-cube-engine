@@ -25,13 +25,16 @@ import {
   wouldCreateCycle,
 } from '../engine/types';
 import {
-  ACTION_OPTIONS,
-  CONDITION_OPTIONS,
   CUBE_CATALOG,
-  EVENT_OPTIONS,
   instantiateCube,
   makeLogicChain,
 } from '../engine/catalog';
+import { resolveDoorMode, upsertCubeComponent } from '../engine/components';
+import {
+  getActionOptions,
+  getConditionOptions,
+  getEventOptions,
+} from '../engine/logicRegistry';
 import { CubeVisualIcon } from './CubeVisualIcon';
 import { sound } from '../engine/sound';
 
@@ -123,27 +126,36 @@ export const NestedCubeInspector: React.FC<NestedCubeInspectorProps> = ({
 
   const handleUpdateDoorMode = (mode: DoorMode) => {
     sound.playSnap();
+    const nextChain = makeLogicChain(
+      'on_touch',
+      mode === 'key' ? 'has_key' : mode === 'stars' ? 'stars_3' : 'always',
+      ['open_door', 'play_sound']
+    );
     onUpdateCube(inspected.uid, (cube) => ({
       ...cube,
       props: { ...cube.props, doorMode: mode },
-      logicChains: [
-        makeLogicChain(
-          'on_touch',
-          mode === 'key' ? 'has_key' : mode === 'stars' ? 'stars_3' : 'always',
-          ['open_door', 'play_sound']
-        ),
-      ],
+      components: upsertCubeComponent(cube.components, { type: 'door_lock', mode }),
+      logicChains: [nextChain],
+      // Keep nested door behavior rule cube in sync if user edits the parent door directly
+      children: cube.children.map((ch) =>
+        ch.templateId === 'func.door_behavior' ||
+        ch.components?.some((c) => c.type === 'door_lock')
+          ? {
+              ...ch,
+              props: { ...ch.props, doorMode: mode },
+              components: upsertCubeComponent(ch.components, { type: 'door_lock', mode }),
+              logicChains: [nextChain],
+            }
+          : ch
+      ),
     }));
     onDiscoveryEvent?.('inspect_door');
   };
 
-  const effectiveDoorMode: DoorMode =
-    inspected.props.doorMode ??
-    (inspected.logicChains[0]?.condition.code === 'stars_3'
-      ? 'stars'
-      : inspected.logicChains[0]?.condition.code === 'always'
-        ? 'touch'
-        : 'key');
+  const effectiveDoorMode: DoorMode = resolveDoorMode(inspected);
+  const eventOptions = getEventOptions();
+  const conditionOptions = getConditionOptions();
+  const actionOptions = getActionOptions();
 
   return (
     <div className="flex flex-col gap-4 bg-white rounded-2xl border border-slate-200 p-4 h-full overflow-y-auto">
@@ -275,12 +287,18 @@ export const NestedCubeInspector: React.FC<NestedCubeInspectorProps> = ({
               max={360}
               step={10}
               value={inspected.props.speed ?? 230}
-              onChange={(e) =>
+              onChange={(e) => {
+                const speedVal = Number(e.target.value);
                 onUpdateCube(inspected.uid, (c) => ({
                   ...c,
-                  props: { ...c.props, speed: Number(e.target.value) },
-                }))
-              }
+                  props: { ...c.props, speed: speedVal },
+                  components: upsertCubeComponent(c.components, {
+                    type: 'movement',
+                    speed: speedVal,
+                    trailColor: c.props.trailColor,
+                  }),
+                }));
+              }}
               className="accent-blue-600 cursor-pointer"
             />
           </label>
@@ -297,12 +315,29 @@ export const NestedCubeInspector: React.FC<NestedCubeInspectorProps> = ({
               max={660}
               step={10}
               value={inspected.props.jumpForce ?? 500}
-              onChange={(e) =>
+              onChange={(e) => {
+                const jumpVal = Number(e.target.value);
                 onUpdateCube(inspected.uid, (c) => ({
                   ...c,
-                  props: { ...c.props, jumpForce: Number(e.target.value) },
-                }))
-              }
+                  props: { ...c.props, jumpForce: jumpVal },
+                  components: upsertCubeComponent(c.components, {
+                    type: 'jump',
+                    force: jumpVal,
+                  }),
+                  children: c.children.map((ch) =>
+                    ch.templateId === 'func.jump'
+                      ? {
+                          ...ch,
+                          props: { ...ch.props, jumpForce: jumpVal },
+                          components: upsertCubeComponent(ch.components, {
+                            type: 'jump',
+                            force: jumpVal,
+                          }),
+                        }
+                      : ch
+                  ),
+                }));
+              }}
               className="accent-blue-600 cursor-pointer"
             />
           </label>
@@ -318,6 +353,22 @@ export const NestedCubeInspector: React.FC<NestedCubeInspectorProps> = ({
                     onUpdateCube(inspected.uid, (c) => ({
                       ...c,
                       props: { ...c.props, hp: hpVal },
+                      components: upsertCubeComponent(c.components, {
+                        type: 'health',
+                        maxHp: hpVal,
+                      }),
+                      children: c.children.map((ch) =>
+                        ch.templateId === 'func.health'
+                          ? {
+                              ...ch,
+                              props: { ...ch.props, hp: hpVal },
+                              components: upsertCubeComponent(ch.components, {
+                                type: 'health',
+                                maxHp: hpVal,
+                              }),
+                            }
+                          : ch
+                      ),
                     }));
                   }}
                   className={`w-7 h-7 rounded-lg font-mono-nums text-xs font-bold cursor-pointer ${
@@ -621,7 +672,7 @@ export const NestedCubeInspector: React.FC<NestedCubeInspectorProps> = ({
                     value={chain.event.code}
                     onChange={(e) => {
                       const code = e.target.value as EventId;
-                      const found = EVENT_OPTIONS.find((o) => o.code === code) ?? EVENT_OPTIONS[0];
+                      const found = eventOptions.find((o) => o.code === code) ?? eventOptions[0];
                       sound.playSnap();
                       onUpdateCube(inspected.uid, (c) => ({
                         ...c,
@@ -634,7 +685,7 @@ export const NestedCubeInspector: React.FC<NestedCubeInspectorProps> = ({
                     }}
                     className="bg-transparent text-xs font-bold text-amber-950 w-full outline-none cursor-pointer"
                   >
-                    {EVENT_OPTIONS.map((opt) => (
+                    {eventOptions.map((opt) => (
                       <option key={opt.code} value={opt.code}>
                         {opt.label}
                       </option>
@@ -650,7 +701,7 @@ export const NestedCubeInspector: React.FC<NestedCubeInspectorProps> = ({
                     onChange={(e) => {
                       const code = e.target.value as ConditionId;
                       const found =
-                        CONDITION_OPTIONS.find((o) => o.code === code) ?? CONDITION_OPTIONS[0];
+                        conditionOptions.find((o) => o.code === code) ?? conditionOptions[0];
                       sound.playSnap();
                       onUpdateCube(inspected.uid, (c) => ({
                         ...c,
@@ -670,7 +721,7 @@ export const NestedCubeInspector: React.FC<NestedCubeInspectorProps> = ({
                     }}
                     className="bg-transparent text-xs font-bold text-rose-950 w-full outline-none cursor-pointer"
                   >
-                    {CONDITION_OPTIONS.map((opt) => (
+                    {conditionOptions.map((opt) => (
                       <option key={opt.code} value={opt.code}>
                         {opt.label}
                       </option>
@@ -690,7 +741,7 @@ export const NestedCubeInspector: React.FC<NestedCubeInspectorProps> = ({
                       onChange={(e) => {
                         const code = e.target.value as ActionId;
                         const found =
-                          ACTION_OPTIONS.find((o) => o.code === code) ?? ACTION_OPTIONS[0];
+                          actionOptions.find((o) => o.code === code) ?? actionOptions[0];
                         sound.playSnap();
                         onUpdateCube(inspected.uid, (c) => ({
                           ...c,
@@ -710,7 +761,7 @@ export const NestedCubeInspector: React.FC<NestedCubeInspectorProps> = ({
                       }}
                       className="bg-transparent text-xs font-bold text-blue-950 w-full outline-none cursor-pointer"
                     >
-                      {ACTION_OPTIONS.map((opt) => (
+                      {actionOptions.map((opt) => (
                         <option key={opt.code} value={opt.code}>
                           {opt.label}
                         </option>

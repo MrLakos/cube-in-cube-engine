@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RotateCcw, ArrowLeft, ArrowRight, ArrowUp, ArrowDown, Sword, Wrench, ArrowRightCircle } from 'lucide-react';
 import { CubeInstance, MechanicMode, SkyTheme } from './types';
+import {
+  resolveBouncePower,
+  resolveCubeCapabilities,
+  resolveDoorMode,
+} from './components';
+import { evaluateCondition, executeLogicAction } from './logicRegistry';
 import { sound } from './sound';
 
 export type GameplayMilestone =
@@ -67,66 +73,7 @@ interface FloatingText {
   life: number;
 }
 
-function collectCapabilities(cube: CubeInstance) {
-  let hasDoubleJump = Boolean(cube.props.hasDoubleJump);
-  let hasJetpack = Boolean(cube.props.hasJetpack);
-  let hasLaserSword = Boolean(cube.props.hasLaserSword);
-  let hasMagnet = Boolean(cube.props.hasMagnet);
-  let speed = cube.props.speed ?? 230;
-  let jumpForce = cube.props.jumpForce ?? 500;
-  let maxHp = cube.props.hp ?? 3;
-  let visual = cube.visual;
-  let trailColor = cube.props.trailColor;
-
-  for (const child of cube.children) {
-    if (child.templateId === 'func.double_jump' || child.props.hasDoubleJump) hasDoubleJump = true;
-    if (child.templateId === 'func.jetpack' || child.props.hasJetpack) hasJetpack = true;
-    if (
-      child.templateId === 'obj.laser_sword' ||
-      child.templateId === 'obj.sword' ||
-      child.templateId === 'func.attack' ||
-      child.props.hasLaserSword
-    ) {
-      hasLaserSword = true;
-    }
-    if (child.templateId === 'func.magnet' || child.props.hasMagnet) hasMagnet = true;
-    if (child.templateId === 'func.speed_boost') {
-      speed = Math.max(speed, child.props.speed ?? 330);
-      trailColor = child.props.trailColor ?? '#F59E0B';
-    }
-    if (child.templateId === 'func.jump' && child.props.jumpForce) {
-      jumpForce = Math.max(jumpForce, child.props.jumpForce);
-    }
-    if (child.templateId === 'func.health' && child.props.hp) {
-      maxHp = Math.max(maxHp, child.props.hp);
-    }
-    if (child.templateId.startsWith('part.body_')) {
-      visual = child.visual;
-    }
-  }
-
-  return {
-    hasDoubleJump,
-    hasJetpack,
-    hasLaserSword,
-    hasMagnet,
-    speed,
-    jumpForce,
-    maxHp,
-    visual,
-    trailColor,
-  };
-}
-
-function getEffectiveDoorMode(cube: CubeInstance): 'touch' | 'key' | 'stars' {
-  const ruleChild = cube.children.find((c) => c.templateId === 'func.door_behavior');
-  if (ruleChild?.props.doorMode) return ruleChild.props.doorMode;
-  if (cube.props.doorMode) return cube.props.doorMode;
-  const lc = cube.logicChains[0];
-  if (lc?.condition.code === 'stars_3') return 'stars';
-  if (lc?.condition.code === 'always') return 'touch';
-  return 'key';
-}
+// Capabilities and door rules are resolved via src/engine/components.ts
 
 export const GameRuntimeCanvas: React.FC<GameRuntimeCanvasProps> = ({
   rootCube,
@@ -216,12 +163,15 @@ export const GameRuntimeCanvas: React.FC<GameRuntimeCanvasProps> = ({
       null;
 
     const heroCaps = heroCube
-      ? collectCapabilities(heroCube)
+      ? resolveCubeCapabilities(heroCube)
       : {
           hasDoubleJump: false,
+          maxAirJumps: 1,
           hasJetpack: mechanicMode === 'space',
+          jetpackThrust: 1750,
           hasLaserSword: false,
           hasMagnet: false,
+          magnetRadius: 160,
           speed: 230,
           jumpForce: 500,
           maxHp: 3,
@@ -273,8 +223,8 @@ export const GameRuntimeCanvas: React.FC<GameRuntimeCanvasProps> = ({
         hp: c.props.hp ?? 1,
         alive: true,
         collected: false,
-        doorMode: getEffectiveDoorMode(c),
-        bouncePower: c.props.bouncePower ?? 750,
+        doorMode: resolveDoorMode(c),
+        bouncePower: resolveBouncePower(c),
         scoreValue: c.props.scoreValue ?? 10,
         logicChains: c.logicChains,
         touchCooldown: 0,
@@ -433,7 +383,7 @@ export const GameRuntimeCanvas: React.FC<GameRuntimeCanvasProps> = ({
 
           const jumpJustPressed = moveUp && !player.jumpHeldLastFrame;
           if (heroCaps.hasJetpack && moveUp) {
-            player.vy -= 1750 * dt;
+            player.vy -= heroCaps.jetpackThrust * dt;
             if (player.vy < -340) player.vy = -340;
             if (Math.random() < 0.4) {
               particles.push({
@@ -455,9 +405,9 @@ export const GameRuntimeCanvas: React.FC<GameRuntimeCanvasProps> = ({
               player.jumpsUsed = 1;
               sound.playJump();
               spawnParticles(player.x + 16, player.y + 32, '#FFFFFF', 5);
-            } else if (heroCaps.hasDoubleJump && player.jumpsUsed < 2) {
+            } else if (heroCaps.hasDoubleJump && player.jumpsUsed < heroCaps.maxAirJumps) {
               player.vy = -heroCaps.jumpForce * 0.92;
-              player.jumpsUsed = 2;
+              player.jumpsUsed += 1;
               sound.playDoubleJump();
               spawnParticles(player.x + 16, player.y + 30, '#FACC15', 8);
             }
@@ -519,7 +469,7 @@ export const GameRuntimeCanvas: React.FC<GameRuntimeCanvasProps> = ({
               const dx = player.x - ent.x;
               const dy = player.y - ent.y;
               const dist = Math.hypot(dx, dy);
-              if (dist < 160 && dist > 1) {
+              if (dist < heroCaps.magnetRadius && dist > 1) {
                 ent.x += (dx / dist) * 220 * dt;
                 ent.y += (dy / dist) * 220 * dt;
               }
@@ -711,86 +661,104 @@ export const GameRuntimeCanvas: React.FC<GameRuntimeCanvasProps> = ({
             continue;
           }
 
-          // Execute attached logicChains
+          // Execute attached logicChains via extensible Logic Registry
+          const nearEnemy = entities.some(
+            (e) =>
+              e.alive &&
+              e.isEnemy &&
+              Math.hypot(e.x - player.x, e.y - player.y) < 120
+          );
+
           for (const chain of ent.logicChains) {
             if (chain.event.code !== 'on_touch') continue;
-            if (chain.condition.code === 'has_key' && keys <= 0) continue;
-            if (chain.condition.code === 'stars_3' && stars < 3) continue;
+            if (!evaluateCondition(chain.condition.code, { keys, stars, nearEnemy })) continue;
 
             for (const act of chain.actions) {
-              if (act.code === 'add_score') {
-                score += ent.scoreValue;
-                addPopup(ent.x + 20, ent.y, `+${ent.scoreValue}`, '#FACC15');
-                itemsCollected += 1;
-              } else if (act.code === 'collect_star') {
-                stars += 1;
-                score += 25;
-                itemsCollected += 1;
-                addPopup(ent.x + 20, ent.y, '★ +25', '#FACC15');
-                sound.playStar();
-              } else if (act.code === 'collect_key') {
-                keys += 1;
-                addPopup(ent.x + 20, ent.y, 'Ключ!', '#F59E0B');
-                sound.playCoin();
-              } else if (act.code === 'play_sound') {
-                if (ent.templateId === 'obj.coin' || ent.templateId === 'obj.chest') {
+              executeLogicAction(act.code, {
+                scoreValue: ent.scoreValue,
+                entityTemplateId: ent.templateId,
+                addScore: (amount, popupText) => {
+                  score += amount;
+                  addPopup(ent.x + 20, ent.y, popupText ?? `+${amount}`, '#FACC15');
+                  itemsCollected += 1;
+                },
+                collectStar: () => {
+                  stars += 1;
+                  score += 25;
+                  itemsCollected += 1;
+                  addPopup(ent.x + 20, ent.y, '★ +25', '#FACC15');
+                  sound.playStar();
+                },
+                collectKey: () => {
+                  keys += 1;
+                  addPopup(ent.x + 20, ent.y, 'Ключ!', '#F59E0B');
                   sound.playCoin();
-                }
-              } else if (act.code === 'destroy_self') {
-                ent.collected = true;
-                spawnParticles(ent.x + 20, ent.y + 20, '#FACC15', 10);
-              } else if (act.code === 'spawn_coin') {
-                entities.push({
-                  uid: `${ent.uid}_coin_${Math.random()}`,
-                  templateId: 'obj.coin',
-                  visual: 'coin',
-                  x: ent.x,
-                  y: Math.max(20, ent.y - 42),
-                  w: TILE,
-                  h: TILE,
-                  vx: 0,
-                  vy: 0,
-                  startX: ent.x,
-                  startY: ent.y - 42,
-                  isSolid: false,
-                  isEnemy: false,
-                  hazard: false,
-                  moving: false,
-                  hp: 1,
-                  alive: true,
-                  collected: false,
-                  doorMode: 'touch',
-                  bouncePower: 0,
-                  scoreValue: 10,
-                  logicChains: [
-                    {
-                      uid: 'spawned',
-                      event: { uid: 'e', kind: 'event', code: 'on_touch', label: 'Когда коснулся' },
-                      condition: { uid: 'c', kind: 'condition', code: 'always', label: 'Всегда' },
-                      actions: [
-                        { uid: 'a1', kind: 'action', code: 'add_score', label: 'Дать +10' },
-                        { uid: 'a2', kind: 'action', code: 'play_sound', label: 'Звук' },
-                        { uid: 'a3', kind: 'action', code: 'destroy_self', label: 'Исчезнуть' },
-                      ],
-                    },
-                  ],
-                  touchCooldown: 0,
-                });
-              } else if (act.code === 'bounce_high') {
-                player.vy = -680;
-                sound.playSpring();
-              } else if (act.code === 'hurt_player') {
-                hurtPlayer();
-              } else if (act.code === 'win_level') {
-                if (status === 'playing') {
-                  carriedScoreRef.current = score;
-                  status = safeIdx < scenes.length - 1 ? 'level_won' : 'won';
-                  sound.playWin();
-                  spawnParticles(player.x + 16, player.y + 16, '#10B981', 24);
-                  spawnParticles(player.x + 16, player.y + 16, '#FACC15', 20);
-                  milestoneRef.current?.('win');
-                }
-              }
+                },
+                playSound: () => {
+                  if (ent.templateId === 'obj.coin' || ent.templateId === 'obj.chest') {
+                    sound.playCoin();
+                  }
+                },
+                destroySelf: () => {
+                  ent.collected = true;
+                  spawnParticles(ent.x + 20, ent.y + 20, '#FACC15', 10);
+                },
+                spawnCoin: () => {
+                  entities.push({
+                    uid: `${ent.uid}_coin_${Math.random()}`,
+                    templateId: 'obj.coin',
+                    visual: 'coin',
+                    x: ent.x,
+                    y: Math.max(20, ent.y - 42),
+                    w: TILE,
+                    h: TILE,
+                    vx: 0,
+                    vy: 0,
+                    startX: ent.x,
+                    startY: ent.y - 42,
+                    isSolid: false,
+                    isEnemy: false,
+                    hazard: false,
+                    moving: false,
+                    hp: 1,
+                    alive: true,
+                    collected: false,
+                    doorMode: 'touch',
+                    bouncePower: 0,
+                    scoreValue: 10,
+                    logicChains: [
+                      {
+                        uid: 'spawned',
+                        event: { uid: 'e', kind: 'event', code: 'on_touch', label: 'Когда коснулся' },
+                        condition: { uid: 'c', kind: 'condition', code: 'always', label: 'Всегда' },
+                        actions: [
+                          { uid: 'a1', kind: 'action', code: 'add_score', label: 'Дать +10' },
+                          { uid: 'a2', kind: 'action', code: 'play_sound', label: 'Звук' },
+                          { uid: 'a3', kind: 'action', code: 'destroy_self', label: 'Исчезнуть' },
+                        ],
+                      },
+                    ],
+                    touchCooldown: 0,
+                  });
+                },
+                bouncePlayer: (power) => {
+                  player.vy = -power;
+                  sound.playSpring();
+                },
+                hurtPlayer: () => {
+                  hurtPlayer();
+                },
+                winLevel: () => {
+                  if (status === 'playing') {
+                    carriedScoreRef.current = score;
+                    status = safeIdx < scenes.length - 1 ? 'level_won' : 'won';
+                    sound.playWin();
+                    spawnParticles(player.x + 16, player.y + 16, '#10B981', 24);
+                    spawnParticles(player.x + 16, player.y + 16, '#FACC15', 20);
+                    milestoneRef.current?.('win');
+                  }
+                },
+              });
             }
             if (itemsCollected >= 5) {
               milestoneRef.current?.('collect_5');

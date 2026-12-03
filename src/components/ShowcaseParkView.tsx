@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Play, Layers, Heart, Sparkles, X, Gamepad2 } from 'lucide-react';
+import { Play, Layers, Heart, Sparkles, X, Gamepad2, Trash2 } from 'lucide-react';
 import { GamePackage, countNestedCubes } from '../engine/types';
 import { GameRuntimeCanvas, GameplayMilestone } from '../engine/GameRuntimeCanvas';
 import { CubeVisualIcon } from './CubeVisualIcon';
@@ -11,6 +11,7 @@ interface ShowcaseParkViewProps {
   reactions: Record<string, number>;
   onReact: (gameId: string) => void;
   onDisassemble: (game: GamePackage) => void;
+  onDeleteSavedGame: (gameId: string) => void;
   onMilestone: (milestone: GameplayMilestone) => void;
 }
 
@@ -20,9 +21,11 @@ export const ShowcaseParkView: React.FC<ShowcaseParkViewProps> = ({
   reactions,
   onReact,
   onDisassemble,
+  onDeleteSavedGame,
   onMilestone,
 }) => {
   const [playingGame, setPlayingGame] = useState<GamePackage | null>(null);
+  const [pendingDeleteGame, setPendingDeleteGame] = useState<GamePackage | null>(null);
 
   const allMachines = [...savedGames, ...showcaseGames];
 
@@ -76,6 +79,10 @@ export const ShowcaseParkView: React.FC<ShowcaseParkViewProps> = ({
                 }}
                 onDisassemble={() => onDisassemble(game)}
                 onReact={() => onReact(game.id)}
+                onDelete={() => {
+                  sound.playSnap();
+                  setPendingDeleteGame(game);
+                }}
               />
             ))}
           </div>
@@ -155,6 +162,49 @@ export const ShowcaseParkView: React.FC<ShowcaseParkViewProps> = ({
           </div>
         </div>
       )}
+      {/* Delete Confirmation Modal */}
+      {pendingDeleteGame && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl flex flex-col gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5 text-rose-600" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-lg font-bold text-slate-900">Удалить игру?</h3>
+                <p className="text-sm text-slate-600 mt-1">
+                  Игра «{pendingDeleteGame.title}» исчезнет из твоей Витрины. Восстановить её потом не получится.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteGame(null)}
+                className="rounded-xl bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const idToDelete = pendingDeleteGame.id;
+                  sound.playSnap();
+                  if (playingGame?.id === idToDelete) {
+                    setPlayingGame(null);
+                  }
+                  onDeleteSavedGame(idToDelete);
+                  setPendingDeleteGame(null);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Удалить игру
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -165,6 +215,7 @@ interface ArcadeMachineCardProps {
   onPlay: () => void;
   onDisassemble: () => void;
   onReact: () => void;
+  onDelete?: () => void;
 }
 
 const ArcadeMachineCard: React.FC<ArcadeMachineCardProps> = ({
@@ -173,6 +224,7 @@ const ArcadeMachineCard: React.FC<ArcadeMachineCardProps> = ({
   onPlay,
   onDisassemble,
   onReact,
+  onDelete,
 }) => {
   const nestedCount = countNestedCubes(game.rootCube);
   const scene = game.rootCube.children.find((c) => c.role === 'scene');
@@ -204,35 +256,48 @@ const ArcadeMachineCard: React.FC<ArcadeMachineCardProps> = ({
         {game.rootCube.description ?? game.subtitle}
       </p>
 
-      <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
-        <button
-          type="button"
-          onClick={onPlay}
-          className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer whitespace-nowrap"
-        >
-          <Play className="w-3.5 h-3.5" />
-          Играть
-        </button>
-        <button
-          type="button"
-          onClick={onDisassemble}
-          className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
-        >
-          <Layers className="w-3.5 h-3.5" />
-          Разобрать
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            sound.playCoin();
-            onReact();
-          }}
-          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer font-mono-nums"
-          aria-label="Нравится игра"
-        >
-          <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500" />
-          {likes}
-        </button>
+      <div className="flex flex-col gap-2 pt-2 border-t border-slate-100">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onPlay}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Play className="w-3.5 h-3.5" />
+            Играть
+          </button>
+          <button
+            type="button"
+            onClick={onDisassemble}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            Разобрать
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              sound.playCoin();
+              onReact();
+            }}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer font-mono-nums"
+            aria-label="Нравится игра"
+          >
+            <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500" />
+            {likes}
+          </button>
+        </div>
+
+        {onDelete && (
+          <button
+            type="button"
+            onClick={onDelete}
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50/60 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Удалить игру
+          </button>
+        )}
       </div>
     </div>
   );

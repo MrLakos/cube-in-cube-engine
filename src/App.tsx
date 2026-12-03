@@ -207,6 +207,16 @@ export default function App() {
     setTimeout(() => setSaveBanner(null), 3500);
   };
 
+  const handleDeleteSavedGame = (gameId: string) => {
+    setSavedGames((prev) => prev.filter((g) => g.id !== gameId));
+    setReactions((prev) => {
+      if (!(gameId in prev)) return prev;
+      const next = { ...prev };
+      delete next[gameId];
+      return next;
+    });
+  };
+
   const handleUseCubeFromCollection = (templateId: string) => {
     const tpl = getTemplate(templateId);
     const next = { ...activeGame, rootCube: cloneCube(activeGame.rootCube, false) };
@@ -345,6 +355,7 @@ export default function App() {
               setReactions((prev) => ({ ...prev, [id]: (prev[id] ?? 10) + 1 }))
             }
             onDisassemble={handleOpenInWorkshop}
+            onDeleteSavedGame={handleDeleteSavedGame}
             onMilestone={handleMilestone}
           />
         )}
