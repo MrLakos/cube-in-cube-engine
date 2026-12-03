@@ -1,0 +1,6 @@
+{
+  "name": "Кубомир — Игровой движок из кубиков",
+  "description": "Детский конструктор и игровой движок, где персонажи, объекты, сцены, функции и целые игры построены на вложенных коллекционных кубиках.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
